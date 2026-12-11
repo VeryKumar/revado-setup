@@ -33,6 +33,7 @@ SetupLogging=yes
 [Files]
 Source: "..\scripts\Install-Revado.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\scripts\Detect-Hardware.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\scripts\Discover-Practice.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\scripts\watchdog.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\config\profiles.json"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -84,7 +85,7 @@ end;
 
 function StepList(Param: String): String;
 begin
-  Result := 'preflight,folders,shell-history,power,updates,chrome,python,antivirus';
+  Result := 'preflight,folders,shell-history,power,updates,chrome,python,practice,antivirus';
   if WizardIsTaskSelected('remote') then Result := Result + ',tailscale,rustdesk,ssh,agekey';
   if WizardIsTaskSelected('model') then Result := Result + ',ollama';
   if WizardIsTaskSelected('watchdog') then Result := Result + ',watchdog';

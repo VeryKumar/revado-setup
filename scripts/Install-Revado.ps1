@@ -9,7 +9,7 @@
   Mode Ask   shows the plan, then asks before applying.
 
   Steps: preflight, folders, shell-history, power, updates, autologon, chrome, python, tailscale, rustdesk, ssh,
-  ollama, agekey, watchdog, antivirus. Run a subset with -Only, e.g. -Only power,watchdog
+  ollama, agekey, watchdog, practice, antivirus. Run a subset with -Only, e.g. -Only power,watchdog
 
   Where the settings come from, first found wins:
     1. -BundlePath: a client.json from Revado, with an optional "secrets" section
@@ -111,6 +111,7 @@ if ($BundlePath -and (Test-Path $BundlePath)) {
   $cfg = Get-Content $BundlePath -Raw | ConvertFrom-Json; $source = "bundle $BundlePath"
 } elseif ($SetupCode) {
   $code = ($SetupCode -replace '[^A-Za-z0-9-]', '')
+  $script:EnrollCode = $code
   try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $cfg = Invoke-RestMethod -Uri ("{0}/{1}" -f $EnrollUrl.TrimEnd('/'), $code) -Method Post -Body (@{ computer = $env:COMPUTERNAME } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30
@@ -501,6 +502,44 @@ function Invoke-AllSteps {
       }
     }
     if (-not (Get-Cfg $cfg 'heartbeat_url' $null)) { Info 'no heartbeat address yet; the watchdog logs locally until Revado sets one' }
+  }
+
+  # ---------------------------------------------------------- practice (read only): hours, chairs, open-times source
+  if (Want 'practice') {
+    Say 'Practice hours and chairs'
+    $practice = $null
+    try { $practice = (& (Join-Path $ScriptDir 'Discover-Practice.ps1')) | ConvertFrom-Json } catch { Warn "could not read the practice software: $($_.Exception.GetType().Name)" }
+    if ($practice) {
+      $practice.notes | ForEach-Object { Info $_ }
+      if ($practice.hours -and $practice.hours.start) {
+        $dn = @{ 1 = 'Mon'; 2 = 'Tue'; 3 = 'Wed'; 4 = 'Thu'; 5 = 'Fri'; 6 = 'Sat'; 7 = 'Sun' }
+        $br = (@($practice.hours.breaks) | ForEach-Object { $_ -join '-' }) -join ', '
+        Ok ("{0}: {1} {2}-{3}{4}{5}" -f $practice.pms, ((@($practice.hours.days) | ForEach-Object { $dn[[int]$_] }) -join ','), $practice.hours.start, $practice.hours.end,
+          $(if ($br) { ", break $br" } else { '' }), $(if (@($practice.hours.occasional_days).Count) { "; sometimes " + (@($practice.hours.occasional_days) -join ',') } else { '' }))
+      } else { Info "practice software: $($practice.pms); hours not read" }
+      foreach ($k in @($practice.kinds)) { Info ("{0}: chair {1}, {2} min ({3:P0} of {4} visits)" -f $k.kind, (@($k.ops) -join ','), $k.minutes, [double]$k.share, $k.appointments) }
+      $pj = Join-Path $CfgDir 'practice.json'
+      Change "save what was found to $pj (hours, chairs, appointment-type counts; no patients)" {
+        if (-not (Test-Path $CfgDir)) { New-Item -ItemType Directory -Path $CfgDir -Force | Out-Null }
+        $practice | ConvertTo-Json -Depth 8 | Set-Content -Path $pj -Encoding UTF8
+        # A starting point for the open-times job (Revado's agents\openslots); Revado checks it before turning the job on.
+        if ($practice.hours -and $practice.hours.start -and @($practice.kinds).Count) {
+          $sugg = [ordered]@{ clinic_id = (Get-Cfg $cfg 'revado.clinic_id' $null); url = (Get-Cfg $cfg 'revado.url' $null); source = "$($practice.pms)-tower"
+            horizon_days = 21; us_holidays = $true; closed_dates = @()
+            hours = [ordered]@{ days = @($practice.hours.days); start = $practice.hours.start; end = $practice.hours.end; breaks = @($practice.hours.breaks) }
+            kinds = @($practice.kinds | ForEach-Object { [ordered]@{ kind = $_.kind; label = ''; ops = @($_.ops); minutes = [int]$_.minutes; step_minutes = [int]$_.minutes } }) }
+          $sugg | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $CfgDir 'openslots.suggested.json') -Encoding UTF8
+        }
+      }
+      # Send it with the enrollment so Revado can set the clinic's hours and the open-times job without a call.
+      if ($script:EnrollCode -and $script:Apply) {
+        try {
+          $body = @{ computer = $env:COMPUTERNAME; practice = $practice } | ConvertTo-Json -Depth 8
+          Invoke-RestMethod -Uri ("{0}/{1}/practice" -f $EnrollUrl.TrimEnd('/'), $script:EnrollCode) -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 30 | Out-Null
+          Ok 'sent the practice hours and chairs to Revado'
+        } catch { Info "could not send the practice hours to Revado ($($_.Exception.Message)); Revado reads $pj over SSH instead" }
+      } else { ManualStep "Revado: compare $pj with the practice's website, set the clinic hours, and turn on the open-times job." }
+    }
   }
 
   # ---------------------------------------------------------- antivirus (some block Revado's scripts)

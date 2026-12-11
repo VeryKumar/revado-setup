@@ -8,6 +8,9 @@ ALWAYS
   - Never sleep or hibernate on wall power; Windows Update restarts only overnight
   - Google Chrome (if missing) and Python 3.12
   - A hardware check that picks the right local model for this computer
+  - A read-only look at the practice software's schedule (working days and hours, lunch, chairs and how
+    many visits of each kind each chair holds) so Revado can set your office hours and offer open
+    appointment times. No patient information is read.
 
 REMOTE ACCESS FOR REVADO SUPPORT (optional, recommended)
   - RustDesk: lets Revado staff see and use this computer's screen to set up and fix things

@@ -31,6 +31,7 @@ signed in. Download: https://www.revado.ai/downloads (the latest release's `Reva
 | ollama | installs Ollama (signature checked) for the agent user and downloads the profile's model(s) |
 | agekey | age key for this computer's encrypted credential file |
 | watchdog | `\Revado\Watchdog` every 5 min as SYSTEM: restarts Tailscale/RustDesk/sshd/Ollama, checks disk and DB |
+| practice | read only: `scripts/Discover-Practice.ps1` reads working days, hours, lunch and chairs from the practice software (Open Dental today; others detected only); saves `config\practice.json` + `config\openslots.suggested.json`, and sends them with the enrollment (`POST {EnrollUrl}/{CODE}/practice`) |
 | antivirus | warns when a third-party antivirus (e.g. Norton 360) may block Revado's scripts |
 
 ## Local model profiles
@@ -65,6 +66,7 @@ The JSON shape (all optional):
   "rustdesk": { "server": "rd.revado.ai", "key": "..." },
   "ollama": { "enabled": true, "models": ["qwen3-vl:8b-instruct"] },
   "opendental": { "db_host": "NT-FS1", "db_port": 3306 },
+  "revado": { "url": "https://<slug>.revadorx.com", "clinic_id": 1 },
   "heartbeat_url": "https://...",
   "secrets": { "tailscale_auth_key": "tskey-auth-... (single use, tagged)", "rustdesk_password": "..." }
 }
@@ -78,6 +80,19 @@ The JSON shape (all optional):
 .\scripts\Install-Revado.ps1 -Mode Ask             # plan, then asks
 .\scripts\Install-Revado.ps1 -Mode Apply -Only power,watchdog
 ```
+
+## Practice hours and open times
+
+The `practice` step reads, from the last 180 days of appointments (counts only): the weekdays the office works (on
+half its weeks or more), the hours (an hour is working when it has a quarter of that day's busiest hour), lunch (a
+quiet hour between working hours), occasional days (e.g. some Fridays), each chair's top appointment types, and the
+chair that holds most consults, cleanings and new-patient visits. It also says whether Open Dental's own Slots API can
+answer (it needs provider schedules; blockout-only offices cannot) and whether holidays are entered.
+
+Revado uses `practice.json` to set the clinic's hours, and `openslots.suggested.json` as the starting config for the
+open-times job (project-revado `chart-agent/dentalagents/openslots.py` + `tower/open_slots.ps1`), which pushes the
+chairs' open times to `/api/open-slots/sync/service` every 30 minutes so text replies offer only times still free.
+The enrollment endpoint is not built yet; until it is, Revado reads `practice.json` over SSH.
 
 ## Build and release
 
