@@ -49,11 +49,16 @@ signed in. Download: https://www.revado.ai/downloads (the latest release's `Reva
 No secret is ever inside the `.exe`. Settings come from, first found wins:
 
 1. `-BundlePath client.json`: a file from Revado (may carry a `secrets` section).
-2. `-SetupCode CODE`: `POST {EnrollUrl}/{CODE}` with `{"computer": "<name>"}` returns the same JSON.
-   **The endpoint is not built yet** (`https://app.revado.ai/api/device-setup` is a placeholder): until it is,
-   setup runs with defaults, and Tailscale/RustDesk/SSH keys are finished by Revado over RustDesk.
+2. `-SetupCode CODE`: a one-time code a Revado admin makes on the office's Revado (Admin > Device setup). It starts
+   with the office's Revado name, e.g. `dentalwellness-7K3M-Q9TX-B2HD`, which fills `{tenant}` in `-EnrollUrl`
+   (default `https://{tenant}.revadorx.com/api/device-setup`). Setup POSTs
+   `{"code", "hostname", "hardware": <Detect-Hardware.ps1 reading>, "preview"}` there and gets the JSON below.
+   The first Apply/Ask run uses the code up; Plan mode sends `preview: true`, which checks the code and returns the
+   settings without secrets and without using it. Codes expire (1 day by default) and can be stopped on the page.
 3. `client.json` + `bundle.secrets.json` next to the script (how the first towers were set up).
-4. Defaults.
+4. The settings an earlier run saved in `C:\ProgramData\Revado\config\client.json`, so running setup again needs no
+   new code (a used code is refused, and setup falls through to these).
+5. Defaults.
 
 The JSON shape (all optional):
 
@@ -65,10 +70,24 @@ The JSON shape (all optional):
   "rustdesk": { "server": "rd.revado.ai", "key": "..." },
   "ollama": { "enabled": true, "models": ["qwen3-vl:8b-instruct"] },
   "opendental": { "db_host": "NT-FS1", "db_port": 3306 },
-  "heartbeat_url": "https://...",
-  "secrets": { "tailscale_auth_key": "tskey-auth-... (single use, tagged)", "rustdesk_password": "..." }
+  "heartbeat_url": "https://hc-ping.com/...",
+  "model_profile": "gpu-small",
+  "revado": { "url": "https://dentalwellness.revadorx.com", "clinic_id": 1, "device_id": 7,
+              "heartbeat_url": "https://dentalwellness.revadorx.com/api/device-setup/heartbeat" },
+  "secrets": { "device_token": "rvd_dev_...", "tailscale_auth_key": "tskey-auth-... (single use, tagged)",
+               "rustdesk_password": "..." }
 }
 ```
+
+`rustdesk` may also carry `relay`. `model_profile` (set per code) overrides the hardware's pick; `-ModelProfile`
+overrides both.
+
+Secrets are used in memory and never written, with one exception: `device_token`, this computer's own token. It is
+saved in `C:\ProgramData\Revado\config\device.token`, encrypted for this machine with Windows DPAPI and readable only
+by SYSTEM and Administrators. The watchdog sends its status with it to `revado.heartbeat_url` (check names and
+numbers, no patient data), and Revado's Device setup page shows when each computer last reported. Revoking the
+computer there makes the token useless. It is not a tenant-wide credential. A Tailscale key or RustDesk password
+attached to a code is handed over once and cleared from Revado when the code is used, stopped or expires.
 
 ## Run by hand
 
@@ -82,7 +101,8 @@ The JSON shape (all optional):
 ## Build and release
 
 CI (`.github/workflows/build.yml`, windows-latest) parses and lints every script, runs the hardware reading and a
-Plan run on a clean machine, and builds `dist/RevadoSetup.exe` with Inno Setup. Push a tag `vX.Y.Z` to publish a
+Plan run on a clean machine, runs a Plan with a setup code against a stand-in enrollment server
+(`tests/enroll-response.json`), and builds `dist/RevadoSetup.exe` with Inno Setup. Push a tag `vX.Y.Z` to publish a
 GitHub release with the `.exe` and its SHA-256; the website links to `releases/latest/download/RevadoSetup.exe`.
 
 ## Not done yet
@@ -90,8 +110,8 @@ GitHub release with the `.exe` and its SHA-256; the website links to `releases/l
 - **Code signing.** Unsigned, Windows SmartScreen shows "Windows protected your PC" (More info > Run anyway), and
   some antivirus products quarantine it. Azure Trusted Signing (about $10/month) or an OV/EV certificate, then a
   signing step in CI.
-- **Enrollment endpoint** in Revado for setup codes (single-use code → client JSON with a fresh tagged Tailscale
-  auth key and the office's SSH keys).
+- **Tailscale keys made by Revado.** An admin pastes a single-use tagged auth key into the code today; Revado could
+  mint one per code with a Tailscale API key.
 - **Agent code deployment.** Setup prepares Python and the folder; Revado still copies the agents over SSH.
 - **Norton 360 and similar** block writes to `C:\ProgramData\Revado\bin`; setup warns, and a person adds the
   exclusion.

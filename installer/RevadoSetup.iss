@@ -77,7 +77,8 @@ begin
     HwText + #13#10#13#10 + 'On the next pages: your setup code, then the optional parts.');
   CodePage := CreateInputQueryPage(HwPage.ID, 'Setup code',
     'Connect this computer to your Revado account',
-    'Enter the setup code Revado gave you. It lets setup add Revado''s access keys for this office. ' +
+    'Enter the setup code Revado gave you (it looks like yourpractice-7K3M-Q9TX-B2HD and works once). ' +
+    'It connects this computer to your practice''s Revado and adds Revado''s access keys. ' +
     'Leave it empty to install everything now and connect later.');
   CodePage.Add('Setup code:', False);
 end;

@@ -13,10 +13,12 @@
 
   Where the settings come from, first found wins:
     1. -BundlePath: a client.json from Revado, with an optional "secrets" section
-    2. -SetupCode: fetched once from Revado's enrollment address (-EnrollUrl) over HTTPS
+    2. -SetupCode: spent once at Revado's enrollment address over HTTPS. The code starts with the office's Revado
+       name (dentalwellness-7K3M-Q9TX-B2HD), which fills {tenant} in -EnrollUrl. Plan mode only previews the code.
     3. client.json (+ bundle.secrets.json) next to this script, as on the first towers
-    4. built-in defaults: everything installs; Tailscale and RustDesk wait for a person to sign in or read out the ID
-  The local model comes from Detect-Hardware.ps1 and profiles.json unless -ModelProfile is given.
+    4. the settings saved by an earlier run (C:\ProgramData\Revado\config\client.json), so running again needs no code
+    5. built-in defaults: everything installs; Tailscale and RustDesk wait for a person to sign in or read out the ID
+  The local model comes from -ModelProfile, else the settings' model_profile, else Detect-Hardware.ps1.
   Written for Windows PowerShell 5.1, which every Windows 10/11 machine has.
 #>
 [CmdletBinding()]
@@ -26,7 +28,7 @@ param(
   [string]$SecretsPath,
   [string]$BundlePath,
   [string]$SetupCode,
-  [string]$EnrollUrl = 'https://app.revado.ai/api/device-setup',
+  [string]$EnrollUrl = 'https://{tenant}.revadorx.com/api/device-setup',
   [string]$ModelProfile,
   [string[]]$Only
 )
@@ -106,22 +108,52 @@ if (-not $isAdmin) { Write-Host 'Run this as administrator (the Revado setup wiz
 foreach ($d in @($Root, $LogDir)) { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null } }
 $script:LogFile = Join-Path $LogDir ("setup-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
 
+# Hardware first: it goes to Revado with the setup code, and decides the local model.
+$hw = $null
+try { $hw = (& (Join-Path $ScriptDir 'Detect-Hardware.ps1')) | ConvertFrom-Json } catch { }
+
 $cfg = $null; $sec = $null; $source = 'defaults'
+$savedCfg = Join-Path $CfgDir 'client.json'
 if ($BundlePath -and (Test-Path $BundlePath)) {
   $cfg = Get-Content $BundlePath -Raw | ConvertFrom-Json; $source = "bundle $BundlePath"
-} elseif ($SetupCode) {
-  $code = ($SetupCode -replace '[^A-Za-z0-9-]', '')
-  try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $cfg = Invoke-RestMethod -Uri ("{0}/{1}" -f $EnrollUrl.TrimEnd('/'), $code) -Method Post -Body (@{ computer = $env:COMPUTERNAME } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30
-    $source = 'setup code'
-  } catch { Write-Host "The setup code could not be checked with Revado ($($_.Exception.Message)). Continuing with defaults." -ForegroundColor Yellow }
-} elseif (Test-Path $ConfigPath) {
+}
+if (-not $cfg -and $SetupCode) {
+  $code = ($SetupCode -replace '[^A-Za-z0-9-]', '').Trim('-')
+  $parts = @($code -split '-' | Where-Object { $_ })
+  # "dentalwellness-7K3M-Q9TX-B2HD": the part before the first dash names the office's Revado.
+  $tenant = if ($parts.Count -ge 4 -and $parts[0] -match '^[A-Za-z0-9]+$') { $parts[0].ToLower() } else { $null }
+  $url = $EnrollUrl
+  if ($url -like '*{tenant}*') { $url = if ($tenant) { $url.Replace('{tenant}', $tenant) } else { $null } }
+  if (-not $url) {
+    Write-Host 'This setup code is missing the office name at the front (like dentalwellness-XXXX-XXXX-XXXX). Check it with Revado.' -ForegroundColor Yellow
+  } elseif ($url -notmatch '^https://' -and $url -notmatch '^http://(localhost|127\.0\.0\.1)[:/]') {
+    Write-Host "Refusing to send the setup code to $url : it must be an https:// address." -ForegroundColor Yellow
+  } else {
+    $preview = ($Mode -eq 'Plan')
+    $body = [ordered]@{ code = $code; hostname = $env:COMPUTERNAME; hardware = $hw; preview = $preview } | ConvertTo-Json -Depth 6 -Compress
+    try {
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      $cfg = Invoke-RestMethod -Uri $url -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 30
+      $source = if ($preview) { 'setup code (preview: Plan mode does not use it up)' } else { 'setup code' }
+    } catch {
+      $why = $_.Exception.Message
+      try { $m = ($_.ErrorDetails.Message | ConvertFrom-Json).message; if ($m) { $why = $m } } catch { }
+      Write-Host "The setup code could not be used: $why" -ForegroundColor Yellow
+      Write-Host 'Continuing with the settings already on this computer, or the defaults.' -ForegroundColor Yellow
+      $cfg = $null
+    }
+  }
+}
+if (-not $cfg -and (Test-Path $ConfigPath)) {
   $cfg = Get-Content $ConfigPath -Raw | ConvertFrom-Json; $source = 'client.json'
   if (Test-Path $SecretsPath) { $sec = Get-Content $SecretsPath -Raw | ConvertFrom-Json }
 }
+if (-not $cfg -and (Test-Path $savedCfg)) {
+  $cfg = Get-Content $savedCfg -Raw | ConvertFrom-Json; $source = "saved settings $savedCfg"
+}
 if (-not $cfg) { $cfg = [pscustomobject]@{ client = 'unenrolled' } }
-# Secrets travel inside the bundle or the enrollment answer under "secrets"; they are used in memory and never saved.
+# Secrets travel inside the bundle or the enrollment answer under "secrets"; they are used in memory and never saved,
+# except the device token, which the folders step stores encrypted for the watchdog.
 if (-not $sec -and $cfg.PSObject.Properties['secrets']) { $sec = $cfg.secrets; $cfg.PSObject.Properties.Remove('secrets') }
 
 # The person signed in to the desktop is the account the agents run as, unless the settings name another.
@@ -130,11 +162,9 @@ if ($desktopUser) { $desktopUser = $desktopUser.Split('\')[-1] }
 if (-not $cfg.PSObject.Properties['tower']) { $cfg | Add-Member -NotePropertyName tower -NotePropertyValue ([pscustomobject]@{}) }
 if (-not $cfg.tower.PSObject.Properties['agent_user'] -and $desktopUser) { $cfg.tower | Add-Member -NotePropertyName agent_user -NotePropertyValue $desktopUser }
 
-# Hardware decides the local model.
-$hw = $null
-try { $hw = (& (Join-Path $ScriptDir 'Detect-Hardware.ps1')) | ConvertFrom-Json } catch { }
+# Local model: -ModelProfile, else what Revado chose for this computer, else the hardware reading.
 $profilesFile = @((Join-Path $ScriptDir 'profiles.json'), (Join-Path $ScriptDir '..\config\profiles.json')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-$prof = if ($ModelProfile) { $ModelProfile } elseif ($hw) { $hw.profile } else { 'cloud-only' }
+$prof = if ($ModelProfile) { $ModelProfile } elseif (Get-Cfg $cfg 'model_profile' $null) { $cfg.model_profile } elseif ($hw) { $hw.profile } else { 'cloud-only' }
 $models = @()
 if ($profilesFile) { $pp = (Get-Content $profilesFile -Raw | ConvertFrom-Json).profiles | Where-Object { $_.name -eq $prof } | Select-Object -First 1; if ($pp) { $models = @($pp.models) } }
 if (-not $cfg.PSObject.Properties['ollama']) {
@@ -209,6 +239,18 @@ function Invoke-AllSteps {
     $cfgDst = Join-Path $CfgDir 'client.json'
     if ((Test-Path $cfgDst) -and ((Get-FileHash $cfgDst).Hash -eq (Get-FileHash $ConfigPath).Hash)) { Ok 'client.json up to date' }
     else { Change "copy client.json to $CfgDir" { Copy-Item -Path $ConfigPath -Destination $cfgDst -Force } }
+    # The one secret kept: this computer's own Revado token (revocable on Revado's Device setup page), encrypted for
+    # this machine with Windows DPAPI and readable only by SYSTEM and Administrators. The watchdog reports with it.
+    $devToken = Get-Cfg $sec 'device_token' $null
+    if ($devToken) {
+      Change "save this computer's Revado device token (encrypted) to $CfgDir\device.token" {
+        Add-Type -AssemblyName System.Security
+        $tokFile = Join-Path $CfgDir 'device.token'
+        $enc = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($devToken), $null, [Security.Cryptography.DataProtectionScope]::LocalMachine)
+        [IO.File]::WriteAllBytes($tokFile, $enc)
+        & icacls $tokFile /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+      }
+    }
   }
 
   # ---------------------------------------------------------- shell history (passwords typed into PowerShell)
@@ -348,7 +390,9 @@ function Invoke-AllSteps {
       }
       $srv = Get-Cfg $cfg 'rustdesk.server' $null
       $srvKey = Get-Cfg $cfg 'rustdesk.key' ''
-      if ($srv) { Change "point RustDesk at Revado's server $srv" { [void](Invoke-WithTimeout $rd @('--config', "host=$srv,key=$srvKey") 20) } }
+      $relay = Get-Cfg $cfg 'rustdesk.relay' ''
+      $rdCfg = "host=$srv,key=$srvKey"; if ($relay) { $rdCfg = "$rdCfg,relay=$relay" }
+      if ($srv) { Change "point RustDesk at Revado's server $srv" { [void](Invoke-WithTimeout $rd @('--config', $rdCfg) 20) } }
       $idFile = Join-Path $env:TEMP 'revado-rustdesk-id.txt'
       $p = Start-Process -FilePath $rd -ArgumentList '--get-id' -RedirectStandardOutput $idFile -WindowStyle Hidden -PassThru
       if (-not $p.WaitForExit(15000)) { try { $p.Kill() } catch { } }
@@ -500,7 +544,9 @@ function Invoke-AllSteps {
         }
       }
     }
-    if (-not (Get-Cfg $cfg 'heartbeat_url' $null)) { Info 'no heartbeat address yet; the watchdog logs locally until Revado sets one' }
+    if (-not (Get-Cfg $cfg 'heartbeat_url' $null)) { Info 'no healthchecks.io address; fine when the watchdog reports to Revado' }
+    if (Get-Cfg $cfg 'revado.heartbeat_url' $null) { Ok ("the watchdog reports to {0}" -f $cfg.revado.url) }
+    else { Info 'not enrolled with a setup code; the watchdog logs locally' }
   }
 
   # ---------------------------------------------------------- antivirus (some block Revado's scripts)

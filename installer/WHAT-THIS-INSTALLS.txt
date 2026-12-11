@@ -8,6 +8,8 @@ ALWAYS
   - Never sleep or hibernate on wall power; Windows Update restarts only overnight
   - Google Chrome (if missing) and Python 3.12
   - A hardware check that picks the right local model for this computer
+  - With a setup code: this computer's name and hardware reading are sent to your practice's Revado, which
+    answers with its settings and a token for this computer only (stored encrypted; Revado can revoke it)
 
 REMOTE ACCESS FOR REVADO SUPPORT (optional, recommended)
   - RustDesk: lets Revado staff see and use this computer's screen to set up and fix things
@@ -22,7 +24,8 @@ LOCAL AI MODEL (optional)
 
 WATCHDOG (optional, recommended)
   - Every 5 minutes, restarts Tailscale, RustDesk, SSH or the local model if they have stopped, and checks
-    disk space and pending restarts. Logs stay on this computer.
+    disk space and pending restarts. Logs stay on this computer. When set up with a code, it also sends
+    Revado a short status (which checks passed, disk space; no patient information).
 
 AUTOMATIC SIGN-IN (optional)
   - Signs this Windows account in after a restart so Revado's assistants can keep working. Uses Microsoft's

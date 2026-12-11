@@ -4,6 +4,8 @@
   2. Asks the agent user's session to start Ollama if it is not answering.
   3. Checks the Open Dental database server is reachable.
   4. Pings heartbeat_url (healthchecks.io) with a short status: no patient data, only names of checks and numbers.
+  5. Sends the same status to Revado (revado.heartbeat_url) with this computer's device token, when it was set up
+     with a setup code. The token is in config\device.token, encrypted for this machine (DPAPI); Revado can revoke it.
   Logs to C:\ProgramData\Revado\logs\watchdog-YYYYMM.log and keeps three months.
 #>
 $ErrorActionPreference = 'Continue'
@@ -93,4 +95,15 @@ if ($cfg -and $cfg.heartbeat_url) {
   if ($problems.Count -gt 0) { $url = "$url/fail" }
   try { Invoke-RestMethod -Uri $url -Method Post -Body ($status | ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 10 | Out-Null }
   catch { Add-Content -Path $log -Value ("{0:s} heartbeat failed: {1}" -f (Get-Date), $_.Exception.Message) }
+}
+
+# 6. Revado: the same status, with this computer's own device token (Device setup page shows it; revocable there)
+$tokFile = Join-Path $Root 'config\device.token'
+if ($cfg -and $cfg.revado -and $cfg.revado.heartbeat_url -and (Test-Path $tokFile)) {
+  try {
+    Add-Type -AssemblyName System.Security
+    $tok = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($tokFile), $null, [Security.Cryptography.DataProtectionScope]::LocalMachine))
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-RestMethod -Uri $cfg.revado.heartbeat_url -Method Post -Headers @{ Authorization = "Bearer $tok" } -Body ($status | ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 10 | Out-Null
+  } catch { Add-Content -Path $log -Value ("{0:s} Revado report failed: {1}" -f (Get-Date), $_.Exception.Message) }
 }
