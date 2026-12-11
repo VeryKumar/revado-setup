@@ -49,6 +49,34 @@ jobs:
           .\scripts\Install-Revado.ps1 -Mode Plan
           if (-not $?) { exit 1 }
 
+      - name: Setup code against a stand-in enrollment server (Plan mode only previews the code)
+        shell: powershell
+        run: |
+          $job = Start-Job -ScriptBlock {
+            param($answerFile, $seenFile)
+            $l = New-Object System.Net.HttpListener
+            $l.Prefixes.Add('http://localhost:8765/')
+            $l.Start()
+            $ctx = $l.GetContext()
+            $body = (New-Object IO.StreamReader($ctx.Request.InputStream)).ReadToEnd()
+            Set-Content -Path $seenFile -Value ("{0} {1}`n{2}" -f $ctx.Request.HttpMethod, $ctx.Request.Url.AbsolutePath, $body)
+            $bytes = [Text.Encoding]::UTF8.GetBytes((Get-Content $answerFile -Raw))
+            $ctx.Response.ContentType = 'application/json'
+            $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+            $ctx.Response.Close()
+            $l.Stop()
+          } -ArgumentList (Resolve-Path tests\enroll-response.json).Path, "$env:RUNNER_TEMP\enroll-seen.txt"
+          Start-Sleep -Seconds 3
+          .\scripts\Install-Revado.ps1 -Mode Plan -Only preflight -SetupCode 'ci-7K3M-Q9TX-B2HD' -EnrollUrl 'http://localhost:8765/api/device-setup' | Out-Host
+          Wait-Job $job -Timeout 30 | Out-Null; Receive-Job $job
+          $seen = Get-Content "$env:RUNNER_TEMP\enroll-seen.txt" -Raw
+          Write-Host $seen
+          if ($seen -notmatch '^POST /api/device-setup') { throw 'setup did not POST to the enrollment address' }
+          $req = ($seen -split "`n", 2)[1] | ConvertFrom-Json
+          if ($req.code -ne 'ci-7K3M-Q9TX-B2HD' -or $req.preview -ne $true -or -not $req.hostname -or -not $req.hardware.profile) { throw "unexpected request: $seen" }
+          $log = Get-ChildItem "$env:ProgramData\Revado\logs\setup-*.log" | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not (Select-String -Path $log.FullName -Pattern "Revado setup for 'ci'.*Settings: setup code \(preview" -Quiet)) { Get-Content $log.FullName | Write-Host; throw 'enrollment answer not used' }
+
       - name: Build RevadoSetup.exe
         shell: powershell
         run: |

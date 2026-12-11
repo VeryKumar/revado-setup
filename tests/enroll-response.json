@@ -1,0 +1,8 @@
+{
+  "client": "ci",
+  "revado": { "url": "https://ci.revadorx.com", "clinic_id": 1, "device_id": 1,
+              "heartbeat_url": "https://ci.revadorx.com/api/device-setup/heartbeat" },
+  "tower": { "hostname": "ci-tower", "tailscale_tags": ["tag:revado-cell"] },
+  "model_profile": "cloud-only",
+  "rustdesk": { "server": "rd.example.test", "key": "pub", "relay": "rd.example.test:21117" }
+}
