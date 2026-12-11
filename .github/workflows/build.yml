@@ -1,0 +1,74 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse every script
+        shell: powershell
+        run: |
+          $bad = 0
+          Get-ChildItem scripts -Filter *.ps1 | ForEach-Object {
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errs)
+            if ($errs) { $bad++; $errs | ForEach-Object { Write-Host "::error file=$($_.Extent.File),line=$($_.Extent.StartLineNumber)::$($_.Message)" } }
+          }
+          if ($bad) { exit 1 }
+
+      - name: Lint (errors only)
+        shell: powershell
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser -SkipPublisherCheck
+          $r = Invoke-ScriptAnalyzer -Path scripts -Severity Error
+          $r | Format-Table -AutoSize | Out-String | Write-Host
+          if ($r) { exit 1 }
+
+      - name: Hardware reading on a clean machine
+        shell: powershell
+        run: |
+          $j = & .\scripts\Detect-Hardware.ps1 -ProfilesPath config\profiles.json
+          Write-Host $j
+          $o = $j | ConvertFrom-Json
+          if (-not $o.profile) { throw 'no profile chosen' }
+
+      - name: Installer plan (changes nothing)
+        shell: powershell
+        run: |
+          Copy-Item config\profiles.json scripts\
+          .\scripts\Install-Revado.ps1 -Mode Plan
+          if (-not $?) { exit 1 }
+
+      - name: Build RevadoSetup.exe
+        shell: powershell
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $ver = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.0.0-$($env:GITHUB_SHA.Substring(0,7))" }
+          & $iscc "/DAppVersion=$ver" installer\RevadoSetup.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-FileHash dist\RevadoSetup.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  RevadoSetup.exe" } | Set-Content dist\RevadoSetup.exe.sha256
+
+      # Code signing goes here once there is a certificate (see README). Unsigned builds trigger SmartScreen.
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RevadoSetup
+          path: dist/
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/RevadoSetup.exe dist/RevadoSetup.exe.sha256 --title "Revado Setup $GITHUB_REF_NAME" --generate-notes

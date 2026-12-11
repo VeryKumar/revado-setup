@@ -1,0 +1,4 @@
+dist/
+*.log
+bundle.secrets.json
+client.json

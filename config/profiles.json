@@ -1,0 +1,33 @@
+{
+  "_comment": "Which local model a computer gets. Detect-Hardware.ps1 picks the first profile whose minimums the computer meets. Tune models here; nothing else needs to change.",
+  "profiles": [
+    {
+      "name": "gpu-large",
+      "label": "Graphics card with 10 GB or more",
+      "min_vram_gb": 10,
+      "min_ram_gb": 16,
+      "models": ["qwen3-vl:8b-instruct"]
+    },
+    {
+      "name": "gpu-small",
+      "label": "Graphics card with 6-10 GB",
+      "min_vram_gb": 6,
+      "min_ram_gb": 16,
+      "models": ["qwen3-vl:4b-instruct"]
+    },
+    {
+      "name": "cpu",
+      "label": "No suitable graphics card, 16 GB memory or more (slower, runs on the processor)",
+      "min_vram_gb": 0,
+      "min_ram_gb": 16,
+      "models": ["qwen3-vl:2b-instruct"]
+    },
+    {
+      "name": "cloud-only",
+      "label": "Under 16 GB memory: no local model; Revado uses its hosted models",
+      "min_vram_gb": 0,
+      "min_ram_gb": 0,
+      "models": []
+    }
+  ]
+}

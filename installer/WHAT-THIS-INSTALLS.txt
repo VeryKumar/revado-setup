@@ -1,0 +1,31 @@
+Revado Setup prepares this computer to run Revado's assistants around the clock.
+
+Please read what it will install and change. You choose the optional parts on a later page, and you can run
+setup again at any time: it only changes what is missing.
+
+ALWAYS
+  - Revado folders in C:\ProgramData\Revado, readable only by administrators, SYSTEM and the signed-in user
+  - Never sleep or hibernate on wall power; Windows Update restarts only overnight
+  - Google Chrome (if missing) and Python 3.12
+  - A hardware check that picks the right local model for this computer
+
+REMOTE ACCESS FOR REVADO SUPPORT (optional, recommended)
+  - RustDesk: lets Revado staff see and use this computer's screen to set up and fix things
+  - Tailscale: a private, encrypted network between this computer and Revado
+  - OpenSSH: lets Revado run maintenance commands, with Revado's keys only and only over Tailscale
+  Revado staff can reach this computer while these are installed. To end that access, uninstall RustDesk
+  and Tailscale from Settings > Apps.
+
+LOCAL AI MODEL (optional)
+  - Ollama and a model sized to this computer's graphics card and memory (several GB of download).
+    Computers without a suitable graphics card get a small model, or none, and use Revado's hosted models.
+
+WATCHDOG (optional, recommended)
+  - Every 5 minutes, restarts Tailscale, RustDesk, SSH or the local model if they have stopped, and checks
+    disk space and pending restarts. Logs stay on this computer.
+
+AUTOMATIC SIGN-IN (optional)
+  - Signs this Windows account in after a restart so Revado's assistants can keep working. Uses Microsoft's
+    Autologon tool, which stores the password encrypted. Setup asks for the password in its window.
+
+Setup writes a log to C:\ProgramData\Revado\logs. Patient information is never part of setup.
