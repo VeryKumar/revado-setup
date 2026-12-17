@@ -55,18 +55,24 @@ if (Test-Path $ts) {
 # 2. Ollama (runs in the agent user's session, so ask that session to start it)
 if ($cfg -and $cfg.ollama -and $cfg.ollama.enabled) {
   $up = $false
-  try { $null = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 5; $up = $true } catch { }
+  # Is the Ollama process there? Not a web request or a port check: from 12/15/2026 this task froze (every thread
+  # suspended) the moment PowerShell, running as SYSTEM, opened its first network connection. It never wrote its
+  # log line, and each run stopped at the 4-minute limit left a console process behind until none could start
+  # (0xC0000142). So as SYSTEM this script opens no network connection of its own.
+  $up = [bool](Get-Process -Name 'ollama*' -ErrorAction SilentlyContinue)
   if ($up) { $status['ollama'] = 'ok' }
   else {
     & schtasks.exe /Run /TN '\Revado\Start Ollama' 2>&1 | Out-Null
     Start-Sleep -Seconds 20
-    try { $null = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 5; $up = $true } catch { }
+    $up = [bool](Get-Process -Name 'ollama*' -ErrorAction SilentlyContinue)
     if ($up) { $status['ollama'] = 'restarted' } else { $status['ollama'] = 'down'; [void]$problems.Add('ollama down (is the agent user signed in?)') }
   }
 }
 
 # 3. Open Dental database server
-if ($cfg -and $cfg.opendental -and $cfg.opendental.db_host) {
+$asSystem = [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem
+if ($asSystem) { $status['opendental_db'] = 'not checked' }  # a port check is a network connection: see the Ollama note
+elseif ($cfg -and $cfg.opendental -and $cfg.opendental.db_host) {
   $port = 3306; if ($cfg.opendental.db_port) { $port = [int]$cfg.opendental.db_port }
   if (Test-Port $cfg.opendental.db_host $port) { $status['opendental_db'] = 'ok' }
   else { $status['opendental_db'] = 'unreachable'; [void]$problems.Add('Open Dental database unreachable') }
@@ -88,7 +94,7 @@ $line = "{0:s} {1}" -f (Get-Date), ($status | ConvertTo-Json -Compress)
 Add-Content -Path $log -Value $line
 
 # 5. heartbeat: /fail tells healthchecks.io something is wrong; silence for 15 minutes tells it the tower is gone
-if ($cfg -and $cfg.heartbeat_url) {
+if ($cfg -and $cfg.heartbeat_url -and -not $asSystem) {
   $url = $cfg.heartbeat_url.TrimEnd('/')
   if ($problems.Count -gt 0) { $url = "$url/fail" }
   try { Invoke-RestMethod -Uri $url -Method Post -Body ($status | ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 10 | Out-Null }
